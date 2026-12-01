@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-Hant">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>檔案下載器</title>
+        <style>
+            body {
+                font-family:
+                    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+                    sans-serif;
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                min-height: 100vh;
+                margin: 0;
+                background-color: #f5f7fa;
+                color: #333;
+            }
+            .card {
+                background: #fff;
+                padding: 2rem;
+                border-radius: 12px;
+                box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+                text-align: center;
+                max-width: 420px;
+                width: 90%;
+            }
+            h2 {
+                margin-top: 0;
+                font-size: 1.25rem;
+            }
+            p {
+                color: #666;
+                font-size: 0.95rem;
+                word-break: break-all;
+            }
+            .btn {
+                display: inline-block;
+                margin-top: 1rem;
+                padding: 0.75rem 1.5rem;
+                background-color: #0969da;
+                color: #fff;
+                text-decoration: none;
+                border-radius: 6px;
+                font-weight: 600;
+                cursor: pointer;
+                border: none;
+                font-size: 1rem;
+            }
+            .btn:hover {
+                background-color: #0550ae;
+            }
+            .hidden {
+                display: none;
+            }
+            .error {
+                color: #cf222e;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="card">
+            <h2 id="title">正在準備檔案...</h2>
+            <p id="status">請稍候，系統正在解碼並觸發下載。</p>
+            <a id="downloadBtn" class="btn hidden">點此下載檔案</a>
+        </div>
+
+        <script>
+            (function () {
+                const titleEl = document.getElementById("title");
+                const statusEl = document.getElementById("status");
+                const btnEl = document.getElementById("downloadBtn");
+
+                // 同時支援 #hash 與 ?query 兩種參數位置（優先讀取 hash 以保護隱私）
+                const hashStr = window.location.hash.startsWith("#")
+                    ? window.location.hash.slice(1)
+                    : "";
+                const queryStr = window.location.search.startsWith("?")
+                    ? window.location.search.slice(1)
+                    : "";
+                const params = new URLSearchParams(hashStr || queryStr);
+
+                let rawData = params.get("data") || params.get("d");
+                let fileName = params.get("name") || params.get("n") || "";
+                let mimeType = params.get("type") || params.get("t") || "";
+
+                // 若網址直接把整串 Base64 放在 # 後面（例如 /#SGVsbG8=），也支援直接讀取
+                if (!rawData && hashStr && !hashStr.includes("=")) {
+                    rawData = hashStr;
+                }
+
+                if (!rawData) {
+                    titleEl.textContent = "找不到檔案資料";
+                    statusEl.textContent =
+                        "網址中缺少 Base64 資料參數（請使用 #data=... 或 ?data=...）。";
+                    statusEl.classList.add("error");
+                    return;
+                }
+
+                try {
+                    // 處理完整的 data:xxx;base64,yyy 格式
+                    if (rawData.startsWith("data:")) {
+                        const match = rawData.match(
+                            /^data:([^;]+);base64,(.*)$/,
+                        );
+                        if (match) {
+                            if (!mimeType) mimeType = match[1];
+                            rawData = match[2];
+                        }
+                    }
+
+                    // 將 Base64URL 轉換為標準 Base64 並補齊 '='
+                    let standardB64 = rawData
+                        .trim()
+                        .replace(/-/g, "+")
+                        .replace(/_/g, "/");
+                    while (standardB64.length % 4 !== 0) {
+                        standardB64 += "=";
+                    }
+
+                    const binaryStr = atob(standardB64);
+                    const bytes = new Uint8Array(binaryStr.length);
+                    for (let i = 0; i < binaryStr.length; i++) {
+                        bytes[i] = binaryStr.charCodeAt(i);
+                    }
+
+                    // 自動推測副檔名與 MIME 類型
+                    const extMap = {
+                        "application/pdf": "pdf",
+                        "image/png": "png",
+                        "image/jpeg": "jpg",
+                        "text/plain": "txt",
+                        "application/json": "json",
+                        "application/zip": "zip",
+                        "text/csv": "csv",
+                    };
+
+                    if (!mimeType) {
+                        // 透過檔案開頭特徵碼（Magic Bytes）自動辨識常見格式
+                        if (
+                            bytes[0] === 0x25 &&
+                            bytes[1] === 0x50 &&
+                            bytes[2] === 0x44 &&
+                            bytes[3] === 0x46
+                        ) {
+                            mimeType = "application/pdf";
+                        } else if (
+                            bytes[0] === 0x89 &&
+                            bytes[1] === 0x50 &&
+                            bytes[2] === 0x4e &&
+                            bytes[3] === 0x47
+                        ) {
+                            mimeType = "image/png";
+                        } else if (
+                            bytes[0] === 0xff &&
+                            bytes[1] === 0xd8 &&
+                            bytes[2] === 0xff
+                        ) {
+                            mimeType = "image/jpeg";
+                        } else if (
+                            bytes[0] === 0x50 &&
+                            bytes[1] === 0x4b &&
+                            bytes[2] === 0x03 &&
+                            bytes[3] === 0x04
+                        ) {
+                            mimeType = "application/zip";
+                        } else {
+                            mimeType = "application/octet-stream";
+                        }
+                    }
+
+                    if (!fileName) {
+                        const ext = extMap[mimeType] || "bin";
+                        fileName = `download.${ext}`;
+                    }
+
+                    const blob = new Blob([bytes], { type: mimeType });
+                    const blobUrl = URL.createObjectURL(blob);
+
+                    titleEl.textContent = "檔案已準備就緒";
+                    statusEl.textContent = `檔名：${fileName}`;
+                    btnEl.href = blobUrl;
+                    btnEl.download = fileName;
+                    btnEl.textContent = `下載 ${fileName}`;
+                    btnEl.classList.remove("hidden");
+
+                    // 嘗試自動觸發下載
+                    btnEl.click();
+                } catch (err) {
+                    titleEl.textContent = "解碼失敗";
+                    statusEl.textContent =
+                        "網址中的 Base64 格式不正確或已損毀。";
+                    statusEl.classList.add("error");
+                    console.error(err);
+                }
+            })();
+        </script>
+    </body>
+</html>
